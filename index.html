@@ -464,17 +464,18 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
         <div class="subtitle">Registre aqui advertências formais/assinadas — separado dos lembretes automáticos de ponto pendente</div>
 
         <div class="card">
+          <div class="cardTitle">Categorias</div>
+          <ul class="listaCfg" id="lista_categoriasAdvertencia"></ul>
+          <div class="addRow"><input type="text" id="inputNovaCategoriaAdvertencia" placeholder="Nova categoria"><button class="btnPrimary" id="btnAddCategoriaAdvertencia">Adicionar</button></div>
+        </div>
+
+        <div class="card">
           <div class="cardTitle">Registrar nova advertência</div>
           <div class="grid2">
             <div class="field"><label>Data</label><input type="date" id="advData"></div>
             <div class="field">
               <label>Categoria</label>
-              <select id="advCategoria">
-                <option>Esquecimento de ponto</option>
-                <option>Indisciplina</option>
-                <option>Horas ultrapassadas</option>
-                <option>Outro</option>
-              </select>
+              <select id="advCategoria"></select>
             </div>
           </div>
           <div class="field">
@@ -980,6 +981,7 @@ if (typeof module !== 'undefined') {
     infoDismissedAt: null,
     dataInicioUso: null, // data a partir da qual o app passa a cobrar registro de ponto (evita marcar dias antes de você começar a usar o app como "esquecimento")
     advertenciasAssinadas: [], // advertências formais/assinadas, lançadas manualmente: {id, data, categoria, descricao, foto}
+    categoriasAdvertencia: ['Esquecimento de ponto', 'Indisciplina', 'Horas ultrapassadas'], // editável em Advertências
     fotoPerfilBase64: null // se definido, substitui a foto padrão embutida na tela de login
   };
 
@@ -1087,6 +1089,7 @@ if (typeof module !== 'undefined') {
           DATA.refEscala = JSON.parse(JSON.stringify(DEFAULT_DATA.refEscala));
         }
         DATA.advertenciasAssinadas = parsed.advertenciasAssinadas || parsed.advertenciasManuais || [];
+        DATA.categoriasAdvertencia = parsed.categoriasAdvertencia || DEFAULT_DATA.categoriasAdvertencia.slice();
         if (!DATA.dataInicioUso) { DATA.dataInicioUso = todayStr(); saveData(); }
         // Se este aparelho já conhece o arquivo de backup (já sincronizou antes) ou nunca
         // conectou ao Drive, não há risco de sobrescrever dados de outro aparelho — libera já.
@@ -1176,7 +1179,8 @@ if (typeof module !== 'undefined') {
   // ---------- advertências assinadas (formais, recebidas da empresa) ----------
   // Isto é totalmente separado das pendências acima: são advertências reais, registradas manualmente
   // por você, com categoria, descrição e (opcional) foto do papel assinado.
-  const CATEGORIAS_ADVERTENCIA = ['Esquecimento de ponto', 'Indisciplina', 'Horas ultrapassadas', 'Outro'];
+  // Categorias de advertência agora são editáveis pelo usuário (DATA.categoriasAdvertencia),
+  // veja renderListaCategoriasAdvertencia/adicionarCategoriaAdvertencia mais abaixo.
 
   function advertenciasAssinadasNoPeriodo(periodo) {
     return (DATA.advertenciasAssinadas || [])
@@ -1782,16 +1786,69 @@ if (typeof module !== 'undefined') {
   // ---------- aba Advertências ----------
   function renderAdvertenciasTab() {
     if (!document.getElementById('advData').value) document.getElementById('advData').value = todayStr();
+    renderListaCategoriasAdvertencia();
+    renderSelectCategoriaAdvertencia();
     renderResumoCategoriaAdvertencias();
     renderHistoricoAdvertencias();
   }
   function renderResumoCategoriaAdvertencias() {
     const box = document.getElementById('advResumoCategoria');
     const todas = DATA.advertenciasAssinadas || [];
-    box.innerHTML = CATEGORIAS_ADVERTENCIA.map(cat => {
+    box.innerHTML = DATA.categoriasAdvertencia.map(cat => {
       const qtd = todas.filter(a => a.categoria === cat).length;
       return `<div class="kpiCard"><div class="kpiValue">${qtd}</div><div class="kpiLabel">${escapeHtml(cat)}</div></div>`;
     }).join('');
+  }
+  function renderSelectCategoriaAdvertencia() {
+    const sel = document.getElementById('advCategoria');
+    const cur = sel.value;
+    sel.innerHTML = DATA.categoriasAdvertencia.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    if (DATA.categoriasAdvertencia.includes(cur)) sel.value = cur;
+  }
+  function renderListaCategoriasAdvertencia() {
+    const ul = document.getElementById('lista_categoriasAdvertencia');
+    ul.innerHTML = DATA.categoriasAdvertencia.map((v, i) => `<li>${escapeHtml(v)}
+      <span>
+        <button class="miniBtn" data-act="editar" data-i="${i}">Editar</button>
+        <button class="miniBtn danger" data-act="excluir" data-i="${i}">Excluir</button>
+      </span>
+    </li>`).join('');
+    ul.querySelectorAll('button[data-act="editar"]').forEach(b => b.addEventListener('click', () => editarCategoriaAdvertencia(Number(b.dataset.i))));
+    ul.querySelectorAll('button[data-act="excluir"]').forEach(b => b.addEventListener('click', () => excluirCategoriaAdvertencia(Number(b.dataset.i))));
+  }
+  function adicionarCategoriaAdvertencia() {
+    const input = document.getElementById('inputNovaCategoriaAdvertencia');
+    const v = input.value.trim();
+    if (!v) return;
+    if (!DATA.categoriasAdvertencia.includes(v)) DATA.categoriasAdvertencia.push(v);
+    input.value = '';
+    saveData();
+    renderListaCategoriasAdvertencia();
+    renderSelectCategoriaAdvertencia();
+  }
+  function editarCategoriaAdvertencia(i) {
+    const atual = DATA.categoriasAdvertencia[i];
+    const novo = prompt('Renomear categoria:', atual);
+    if (novo === null) return;
+    const novoNome = novo.trim();
+    if (!novoNome || novoNome === atual) return;
+    DATA.categoriasAdvertencia[i] = novoNome;
+    // atualiza advertências já registradas que usavam o nome antigo, pra manter o histórico consistente
+    (DATA.advertenciasAssinadas || []).forEach(a => { if (a.categoria === atual) a.categoria = novoNome; });
+    saveData();
+    renderListaCategoriasAdvertencia();
+    renderSelectCategoriaAdvertencia();
+    renderResumoCategoriaAdvertencias();
+    renderHistoricoAdvertencias();
+  }
+  function excluirCategoriaAdvertencia(i) {
+    if (DATA.categoriasAdvertencia.length <= 1) { alert('Precisa manter pelo menos uma categoria.'); return; }
+    const nome = DATA.categoriasAdvertencia[i];
+    if (!confirm('Excluir a categoria "' + nome + '"? Advertências já registradas com essa categoria continuam existindo, só não aparece mais como opção nova.')) return;
+    DATA.categoriasAdvertencia.splice(i, 1);
+    saveData();
+    renderListaCategoriasAdvertencia();
+    renderSelectCategoriaAdvertencia();
   }
   function renderHistoricoAdvertencias() {
     const box = document.getElementById('advHistoricoLista');
@@ -2343,6 +2400,7 @@ if (typeof module !== 'undefined') {
 
     document.getElementById('fotosData').addEventListener('change', listarFotosDoDia);
     document.getElementById('btnRegistrarAdvertencia').addEventListener('click', registrarAdvertenciaUI);
+    document.getElementById('btnAddCategoriaAdvertencia').addEventListener('click', adicionarCategoriaAdvertencia);
     document.getElementById('btnFecharFotoAdvertencia').addEventListener('click', () => document.getElementById('fotoAdvertenciaModal').classList.add('hidden'));
 
     document.getElementById('btnFecharDriveInfo').addEventListener('click', () => document.getElementById('driveInfoModal').classList.add('hidden'));
