@@ -352,6 +352,7 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
               <option value="horas_100">Horas 100% (dia de trabalho extra, pago 100%)</option>
               <option value="folga_compensada">Folga compensada (abate banco de horas)</option>
               <option value="feriado">Feriado</option>
+              <option value="ferias">Férias</option>
               <option value="outro">Outro (especificar)</option>
             </select>
           </div>
@@ -426,14 +427,19 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
               <select id="histFiltroTipo">
                 <option value="Todos">Todos</option>
                 <option value="normal">Normal</option>
+                <option value="horas_100">Horas 100%</option>
                 <option value="folga_compensada">Folga compensada</option>
                 <option value="feriado">Feriado</option>
+                <option value="ferias">Férias</option>
                 <option value="outro">Outro</option>
                 <option value="folga_natural">Folga da escala</option>
               </select>
             </div>
           </div>
-          <button class="btnDanger" id="btnExcluirPeriodo">Excluir registros do período selecionado</button>
+          <div class="btnRow">
+            <button class="btnGold" id="btnMarcarFerias">🏖️ Marcar período selecionado como férias</button>
+            <button class="btnDanger" id="btnExcluirPeriodo">Excluir registros do período selecionado</button>
+          </div>
         </div>
 
         <div class="card tableScroll">
@@ -733,12 +739,16 @@ function minToClock(min) {
   return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
 }
 
-// Segunda-feira (ISO) que contém a data informada, à meia-noite.
+// Domingo que inicia a semana que contém a data informada, à meia-noite.
+// IMPORTANTE: a semana aqui é Domingo–Sábado (não segunda–domingo). Isso importa porque se a
+// data de referência da alternância cair num domingo (ex: início de um novo período de apuração),
+// ela precisa contar como o PRIMEIRO dia da semana nova, não o último dia da semana anterior —
+// senão a escala calculada para os dias seguintes fica errada (efeito visto quando a referência
+// cai exatamente num domingo).
 function mondayOf(dateStr) {
   const d = new Date(dateStr + 'T00:00:00');
   const day = d.getDay(); // 0=Dom ... 6=Sab
-  const diff = (day === 0 ? -6 : 1 - day);
-  d.setDate(d.getDate() + diff);
+  d.setDate(d.getDate() - day);
   return d;
 }
 
@@ -1441,7 +1451,7 @@ if (typeof module !== 'undefined') {
         html += `<div class="statusLinha info">Dia marcado como Horas 100% — aguardando registro de entrada.</div>`;
       }
     } else if ((reg.tipoDia || 'normal') !== 'normal') {
-      const nomes = { folga_compensada: 'Folga compensada', feriado: 'Feriado', outro: 'Outro: ' + (reg.tipoDiaDetalhe || '') };
+      const nomes = { folga_compensada: 'Folga compensada', feriado: 'Feriado', ferias: 'Férias', outro: 'Outro: ' + (reg.tipoDiaDetalhe || '') };
       html = `<div class="statusLinha info">🏷️ ${nomes[reg.tipoDia] || reg.tipoDia} — impacto no banco: ${minToHHMM(tot.saldoMin, true)}</div>`;
     } else {
       const isHoje = currentDate === todayStr();
@@ -1710,7 +1720,7 @@ if (typeof module !== 'undefined') {
 
       const tot = reg ? computeDayTotals(reg, sch) : { trabalhadoMin: null, saldoMin: 0, extraMin: 0 };
       const temFoto = reg && reg.fotos && Object.keys(reg.fotos).length > 0;
-      const tipoLabel = { normal: 'Normal', folga_compensada: 'Folga compensada', feriado: 'Feriado', outro: 'Outro' + (reg && reg.tipoDiaDetalhe ? ': ' + reg.tipoDiaDetalhe : ''), folga_natural: sch.motivo || 'Folga' }[tipo] || tipo;
+      const tipoLabel = { normal: 'Normal', horas_100: 'Horas 100%', folga_compensada: 'Folga compensada', feriado: 'Feriado', ferias: 'Férias', outro: 'Outro' + (reg && reg.tipoDiaDetalhe ? ': ' + reg.tipoDiaDetalhe : ''), folga_natural: sch.motivo || 'Folga' }[tipo] || tipo;
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
@@ -1757,6 +1767,23 @@ if (typeof module !== 'undefined') {
     saveData();
     aplicarFiltroHistorico();
     renderDashboard();
+  }
+
+  function marcarPeriodoComoFerias() {
+    const ini = document.getElementById('histDataIni').value;
+    const fim = document.getElementById('histDataFim').value;
+    if (!ini || !fim || ini > fim) { alert('Selecione um período válido (De/Até) nos filtros acima.'); return; }
+    if (!confirm(`Marcar todos os dias de ${fmtBR(ini)} até ${fmtBR(fim)} como Férias? Isso substitui o tipo de dia desses dias (mantém marcações já registradas, se houver).`)) return;
+    let d = ini;
+    while (d <= fim) {
+      const reg = getRegistro(d);
+      reg.tipoDia = 'ferias';
+      d = addDays(d, 1);
+    }
+    saveData();
+    aplicarFiltroHistorico();
+    renderDashboard();
+    alert('Período marcado como férias.');
   }
 
   // ---------- Fotos ----------
@@ -2397,6 +2424,7 @@ if (typeof module !== 'undefined') {
     document.getElementById('histFiltroSetor').addEventListener('change', aplicarFiltroHistorico);
     document.getElementById('histFiltroTipo').addEventListener('change', aplicarFiltroHistorico);
     document.getElementById('btnExcluirPeriodo').addEventListener('click', excluirPeriodoHistorico);
+    document.getElementById('btnMarcarFerias').addEventListener('click', marcarPeriodoComoFerias);
 
     document.getElementById('fotosData').addEventListener('change', listarFotosDoDia);
     document.getElementById('btnRegistrarAdvertencia').addEventListener('click', registrarAdvertenciaUI);
