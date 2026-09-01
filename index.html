@@ -1,15 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <link rel="manifest" href="./manifest.json">
-<meta name="theme-color" content="#0f0f0f">
-<script>
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js');
-  });
-}
-</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
 <title>O DIAS — Registro de Pontos</title>
@@ -584,6 +575,13 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
         </div>
 
         <div class="card">
+          <div class="cardTitle">Notificações</div>
+          <p class="small">Avisa sobre <b>volta do intervalo</b> (se passar de 01:59 sem registrar) e <b>hora de bater a saída</b>. Usa o Service Worker do app, que funciona melhor no Android do que notificação direto da página — mas <b>ainda depende do app estar aberto ou recém minimizado</b>. Com o app totalmente fechado por muito tempo, não dispara (isso exigiria um servidor de notificação push, que este app offline não tem).</p>
+          <div class="small">Status: <b id="cfgNotifStatus">Desativadas</b></div>
+          <button class="btnPrimary" id="btnAtivarNotificacoes" style="margin-top:10px;">Ativar notificações</button>
+        </div>
+
+        <div class="card">
           <div class="cardTitle">Pendências de registro de ponto</div>
           <p class="small">Isto controla só o ALERTA de dia com marcação incompleta (não é advertência de verdade). O app só cobra registro completo (entrada, saída de intervalo, volta de intervalo e saída) a partir da data abaixo. Dias anteriores a ela não geram pendência — útil para quando você começa a usar o app no meio de um período.</p>
           <div class="field" style="max-width:220px;"><label>Cobrar registro a partir de</label><input type="date" id="cfgDataInicioUso"></div>
@@ -1001,7 +999,8 @@ if (typeof module !== 'undefined') {
     dataInicioUso: null, // data a partir da qual o app passa a cobrar registro de ponto (evita marcar dias antes de você começar a usar o app como "esquecimento")
     advertenciasAssinadas: [], // advertências formais/assinadas, lançadas manualmente: {id, data, categoria, descricao, foto}
     categoriasAdvertencia: ['Esquecimento de ponto', 'Indisciplina', 'Horas ultrapassadas'], // editável em Advertências
-    fotoPerfilBase64: null // se definido, substitui a foto padrão embutida na tela de login
+    fotoPerfilBase64: null, // se definido, substitui a foto padrão embutida na tela de login
+    notificacoesAtivadas: false
   };
 
   let DATA = null;
@@ -1275,6 +1274,71 @@ if (typeof module !== 'undefined') {
     const el = document.getElementById('relogioAtual');
     if (el) el.textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     renderStatusHoje();
+    verificarNotificacoes();
+  }
+
+  // ---------- notificações (via Service Worker) ----------
+  // Só cobre Volta do intervalo e Saída, como pedido. Funcionam enquanto o app estiver aberto
+  // ou recém minimizado (o Android segura o processo por um tempo depois de instalado como app).
+  // Não funcionam com o app totalmente fechado/removido dos recentes por muito tempo — isso
+  // exigiria um servidor de notificação push, que este app (100% offline/local) não tem.
+  // No Android, notificações de página (`new Notification()`) costumam falhar silenciosamente;
+  // por isso usamos o Service Worker (`registration.showNotification`), que é o jeito que
+  // funciona de verdade no Chrome Android.
+  let notificacoesJaDisparadas = {}; // chave -> data (YYYY-MM-DD) já avisada, evita repetir
+  function pedirPermissaoNotificacao() {
+    if (!('Notification' in window)) { alert('Este navegador não suporta notificações.'); return; }
+    if (!('serviceWorker' in navigator)) { alert('Este navegador não suporta Service Worker, necessário para notificações funcionarem no Android.'); return; }
+    Notification.requestPermission().then(perm => {
+      DATA.notificacoesAtivadas = (perm === 'granted');
+      saveData();
+      renderConfig();
+      if (perm === 'granted') {
+        dispararNotificacaoAgora('O DIAS - Registro de Pontos', 'Notificações ativadas! Você será avisado sobre volta de intervalo e hora de bater a saída.');
+      } else {
+        alert('Permissão de notificação não concedida pelo navegador.');
+      }
+    });
+  }
+  function dispararNotificacaoAgora(titulo, corpo, tag) {
+    if (!('serviceWorker' in navigator) || Notification.permission !== 'granted') return;
+    navigator.serviceWorker.ready.then(reg => {
+      reg.showNotification(titulo, { body: corpo, tag: tag || 'odias-ponto', icon: './icone-192.png' });
+    }).catch(e => console.error('Erro ao mostrar notificação', e));
+  }
+  function dispararNotificacao(chave, titulo, corpo) {
+    const hoje = todayStr();
+    if (notificacoesJaDisparadas[chave] === hoje) return; // já avisou hoje sobre isso
+    notificacoesJaDisparadas[chave] = hoje;
+    if (!DATA.notificacoesAtivadas) return;
+    dispararNotificacaoAgora(titulo, corpo, chave);
+  }
+  function verificarNotificacoes() {
+    if (!DATA.notificacoesAtivadas) return;
+    const hoje = todayStr();
+    const reg = getRegistro(hoje);
+    const sch = scheduleFor(hoje);
+    if ((reg.tipoDia || 'normal') !== 'normal' && (reg.tipoDia || 'normal') !== 'horas_100') return;
+
+    const agora = new Date();
+    const minAgora = agora.getHours() * 60 + agora.getMinutes();
+
+    // Volta do intervalo: avisa ao atingir 01:50, dando folga pra voltar antes do limite de 01:59.
+    if (reg.saidaIntervalo && !reg.voltaIntervalo) {
+      const decorrido = minAgora - timeToMin(reg.saidaIntervalo);
+      if (decorrido >= 110) {
+        dispararNotificacao('intervalo_' + hoje, 'Volta do intervalo', `Já se passaram ${minToHHMM(decorrido)} desde a saída para o intervalo — o limite é 01:59. Registre a volta.`);
+      }
+      return;
+    }
+
+    // Saída: chegou (ou passou) a previsão calculada e ainda não foi registrada.
+    if (reg.entrada && !reg.saida && sch.isWorkDay) {
+      const proj = projetarSaida(reg, sch);
+      if (proj !== null && minAgora >= proj) {
+        dispararNotificacao('saida_' + hoje, 'Hora de bater a saída', `Sua previsão de saída era ${minToClock(proj)}. Não esqueça de registrar.`);
+      }
+    }
   }
 
   // ---------- navegação de abas ----------
@@ -1952,6 +2016,12 @@ if (typeof module !== 'undefined') {
     if (autoChk) autoChk.checked = DATA.drive.autoSyncEnabled !== false;
     atualizarStatusDrive();
     document.getElementById('cfgDataInicioUso').value = DATA.dataInicioUso || todayStr();
+    const notifStatus = document.getElementById('cfgNotifStatus');
+    if (notifStatus) {
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) notifStatus.textContent = 'Não suportado neste navegador';
+      else if (DATA.notificacoesAtivadas && Notification.permission === 'granted') notifStatus.textContent = 'Ativadas ✅';
+      else notifStatus.textContent = 'Desativadas';
+    }
   }
 
   const NOMES_DIA_SEMANA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -2421,6 +2491,8 @@ if (typeof module !== 'undefined') {
     document.getElementById('btnSalvarEscalaEditada').addEventListener('click', salvarEscalaEditada);
     document.getElementById('btnCancelarEdicaoEscala').addEventListener('click', fecharEditorEscala);
     document.getElementById('btnSalvarDataInicioUso').addEventListener('click', salvarDataInicioUso);
+    const btnNotif = document.getElementById('btnAtivarNotificacoes');
+    if (btnNotif) btnNotif.addEventListener('click', pedirPermissaoNotificacao);
     document.getElementById('btnSalvarBanco').addEventListener('click', salvarBancoInicial);
     document.getElementById('btnLimparTudo').addEventListener('click', limparHistoricoCompleto);
     document.getElementById('btnSalvarNavegador').addEventListener('click', salvarNoNavegador);
@@ -2469,6 +2541,20 @@ if (typeof module !== 'undefined') {
     }
   });
 })();
+</script>
+<script>
+// Registra o Service Worker (./sw.js) se existir nesse mesmo endereço — necessário para que
+// notificações funcionem de verdade no Android (Chrome exige showNotification via Service
+// Worker, não funciona chamando new Notification() direto da página). Se não houver sw.js
+// hospedado junto (ex: abrindo local ou sem esse arquivo), isso falha silenciosamente e o
+// app continua funcionando normalmente, só sem notificações.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {
+      console.warn('Service Worker não encontrado/registrado — notificações não estarão disponíveis, mas o restante do app funciona normalmente.');
+    });
+  });
+}
 </script>
 </body>
 </html>
