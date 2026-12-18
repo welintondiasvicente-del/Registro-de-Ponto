@@ -596,12 +596,27 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
         <div class="card">
           <div class="cardTitle">Salário e valor da hora</div>
           <p class="small">Não há mais banco de horas: todo atraso/saída antecipada/falta é <b>descontado</b>, hora extra é paga a <b>50%</b> e dia de Horas 100% é pago a <b>100%</b>. Informe o salário mensal bruto para ver o valor da hora e a estimativa a receber no Dashboard.</p>
-          <div class="grid2">
-            <div class="field"><label>Salário mensal bruto (R$)</label><input type="text" id="cfgSalario" inputmode="decimal" placeholder="2500,00"></div>
-            <div class="field"><label>Horas por mês (divisor)</label><input type="number" id="cfgDivisorHoras" min="1" step="1" value="220"></div>
-          </div>
+          <div class="field" style="max-width:260px;"><label>Salário mensal bruto (R$)</label><input type="text" id="cfgSalario" inputmode="decimal" placeholder="2500,00"></div>
           <div class="small" id="cfgValorHora" style="margin-bottom:10px; font-weight:700;"></div>
           <button class="btnPrimary" id="btnSalvarSalario">Salvar salário</button>
+        </div>
+
+        <div class="card">
+          <div class="cardTitle">Jornada semanal</div>
+          <p class="small">A carga semanal por período de vigência define o divisor do valor da hora (horas por semana × 5: 44h → 220, 42h → 210, 40h → 200). Já deixei 42h a partir de 16/12/2026 e 40h a partir de 16/12/2027 — ajuste as datas se precisar. O salário mensal é o mesmo, então a hora fica mais cara quando a jornada diminui.</p>
+          <div id="listaJornadas"></div>
+          <div class="btnRow">
+            <button class="btnOutline" id="btnAddJornada">+ Adicionar vigência</button>
+            <button class="btnPrimary" id="btnSalvarJornadas">Salvar jornada</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="cardTitle">Versões antigas das escalas</div>
+          <p class="small">Quando os horários das escalas mudarem (ex: de 42h para 40h), primeiro <b>congele</b> as escalas atuais informando o último dia com os horários antigos. Depois edite as escalas para o novo horário: os dias já registrados continuam calculados com o horário antigo.</p>
+          <ul class="listaCfg" id="lista_escalasAnteriores"></ul>
+          <div class="field" style="max-width:240px;"><label>Escalas atuais valem até</label><input type="date" id="cfgCongelarAte"></div>
+          <button class="btnOutline" id="btnCongelarEscalas">Congelar escalas atuais</button>
         </div>
 
         <div class="card">
@@ -982,6 +997,41 @@ function saidaMaximaPermitida(record, schedule) {
   return eVoltaInt + Math.max(0, tetoNetMin - trabalhadoAntes);
 }
 
+// ---------- jornada semanal e versões das escalas ----------
+// Jornada semanal por vigência (a partir de cada data vale aquela carga). O divisor mensal
+// usado no valor da hora é horas semanais × 5 (44h→220, 42h→210, 40h→200).
+const JORNADAS_PADRAO = [
+  { desde: '2000-01-01', horas: 44 },
+  { desde: '2026-12-16', horas: 42 },
+  { desde: '2027-12-16', horas: 40 }
+];
+function jornadaEm(jornadas, dateStr) {
+  const l = (jornadas || []).slice().sort((a, b) => a.desde.localeCompare(b.desde));
+  if (!l.length) return { desde: '', horas: 44 };
+  let r = l[0];
+  for (const j of l) { if (j.desde <= dateStr) r = j; }
+  return r;
+}
+function divisorDaJornada(horasSemanais) { return (Number(horasSemanais) || 44) * 5; }
+
+// Escalas "congeladas": cada versão antiga vale até a data "ate" (inclusive). Datas depois da
+// última versão antiga usam as escalas atuais. Assim, mudar os horários no futuro não recalcula
+// os dias já registrados com os horários antigos.
+function escalasParaData(atual, anteriores, dateStr) {
+  const l = (anteriores || []).slice().sort((a, b) => a.ate.localeCompare(b.ate));
+  for (const sn of l) { if (dateStr <= sn.ate) return sn.escalas; }
+  return atual;
+}
+// Total semanal líquido (minutos) de uma escala, somando os dias de trabalho.
+function semanalMinEscala(escala) {
+  let t = 0;
+  for (let d = 0; d <= 6; d++) {
+    const x = escala && escala.dias && escala.dias[d];
+    if (x && x.trabalha) t += timeToMin(x.saida) - timeToMin(x.entrada) - (x.intervalo || 0);
+  }
+  return t;
+}
+
 // Estimativa financeira. Sem banco de horas: atraso é descontado, extra paga 50%, dia de
 // Horas 100% paga em dobro. Hora normal = salário / divisor (220h = 44h semanais).
 function calcularFinanceiro(p) {
@@ -1004,7 +1054,8 @@ if (typeof module !== 'undefined') {
   module.exports = {
     CFG, ESCALAS_PADRAO, timeToMin, minToHHMM, minToClock, mondayOf,
     getEscalaIdDaSemana, getScheduleForDate, intervaloMinimoObrigatorio,
-    computeDayTotals, projetarSaida, calcularTetoNetMin, saidaMaximaPermitida, calcularFinanceiro
+    computeDayTotals, projetarSaida, calcularTetoNetMin, saidaMaximaPermitida, calcularFinanceiro,
+    JORNADAS_PADRAO, jornadaEm, divisorDaJornada, escalasParaData, semanalMinEscala
   };
 }
 </script>
@@ -1032,7 +1083,8 @@ if (typeof module !== 'undefined') {
     fotoPerfilBase64: null, // se definido, substitui a foto padrão embutida na tela de login
     notificacoesAtivadas: false,
     salario: 0, // salário mensal bruto (R$), usado só para estimar valores
-    divisorHoras: 220 // 44h semanais = 220h/mês
+    jornadas: JSON.parse(JSON.stringify(JORNADAS_PADRAO)), // jornada semanal por vigência (define o divisor da hora)
+    escalasAnteriores: [] // versões congeladas das escalas: {ate:'YYYY-MM-DD', escalas:{...}}
   };
 
   let DATA = null;
@@ -1140,6 +1192,7 @@ if (typeof module !== 'undefined') {
         }
         DATA.advertenciasAssinadas = parsed.advertenciasAssinadas || parsed.advertenciasManuais || [];
         DATA.categoriasAdvertencia = parsed.categoriasAdvertencia || DEFAULT_DATA.categoriasAdvertencia.slice();
+        garantirCamposNovos();
         if (!DATA.dataInicioUso) { DATA.dataInicioUso = todayStr(); saveData(); }
         // Se este aparelho já conhece o arquivo de backup (já sincronizou antes) ou nunca
         // conectou ao Drive, não há risco de sobrescrever dados de outro aparelho — libera já.
@@ -1149,6 +1202,11 @@ if (typeof module !== 'undefined') {
     } catch (e) { console.error('Erro ao carregar dados', e); }
     DATA = JSON.parse(JSON.stringify(DEFAULT_DATA));
     DATA.dataInicioUso = todayStr();
+  }
+  function garantirCamposNovos() {
+    if (!Array.isArray(DATA.jornadas) || !DATA.jornadas.length || DATA.jornadas === DEFAULT_DATA.jornadas) DATA.jornadas = JSON.parse(JSON.stringify(JORNADAS_PADRAO));
+    if (!Array.isArray(DATA.escalasAnteriores) || DATA.escalasAnteriores === DEFAULT_DATA.escalasAnteriores) DATA.escalasAnteriores = [];
+    if (typeof DATA.salario !== 'number') DATA.salario = Number(DATA.salario) || 0;
   }
   function saveData() {
     try {
@@ -1174,7 +1232,7 @@ if (typeof module !== 'undefined') {
       refEscalaId: DATA.refEscala.escalaId,
       escalaAId: DATA.escalaAId,
       escalaBId: DATA.escalaBId,
-      escalas: DATA.escalas
+      escalas: escalasParaData(DATA.escalas, DATA.escalasAnteriores, dateStr)
     });
   }
 
@@ -1635,22 +1693,24 @@ if (typeof module !== 'undefined') {
     setText('kpiDiasCompletos', `${diasCompletos}/${diasUteis}`);
     setText('kpiFotos', String(diasComFoto));
 
-    renderFinanceiro(totalExtra, totalHoras100, totalDesconto);
+    renderFinanceiro(totalExtra, totalHoras100, totalDesconto, periodo);
     renderAlertasDashboard(pendencias, advertenciasAssinadas);
     renderChartExtraDiario(diarios);
     renderChartExtraMensal();
     renderChartDescontos(diarios);
   }
-  function renderFinanceiro(extra50Min, horas100Min, descontoMin) {
+  function renderFinanceiro(extra50Min, horas100Min, descontoMin, periodo) {
     const box = document.getElementById('finBox');
     if (!box) return;
     if (!(Number(DATA.salario) > 0)) {
       box.innerHTML = '<div class="statusLinha info">Informe seu salário em <b>Configurações → Salário</b> para ver o valor da hora e a estimativa a receber.</div>';
       return;
     }
-    const f = calcularFinanceiro({ salario: DATA.salario, divisorHoras: DATA.divisorHoras, extra50Min, horas100Min, descontoMin });
+    const jorn = jornadaEm(DATA.jornadas, periodo.inicio);
+    const f = calcularFinanceiro({ salario: DATA.salario, divisorHoras: divisorDaJornada(jorn.horas), extra50Min, horas100Min, descontoMin });
     const linha = (rotulo, valor, cor, forte) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); ${forte ? 'font-weight:800; font-size:15px;' : 'font-weight:600;'} ${cor ? 'color:' + cor + ';' : ''}"><span>${rotulo}</span><span>${valor}</span></div>`;
     box.innerHTML =
+      linha(`Jornada vigente: ${jorn.horas}h/semana (divisor ${f.divisor}h)`, '') +
       linha('Valor da hora (normal / 50% / 100%)', `${fmtBRL(f.valorHora)} / ${fmtBRL(f.valorHora50)} / ${fmtBRL(f.valorHora100)}`) +
       linha('Salário base', fmtBRL(f.salario)) +
       linha(`+ Horas extras 50% (${minToHHMM(extra50Min)})`, fmtBRL(f.extra50), 'var(--ok)') +
@@ -2036,7 +2096,8 @@ if (typeof module !== 'undefined') {
     renderListaEscalas();
     renderSelectsEscalas();
     document.getElementById('cfgSalario').value = Number(DATA.salario) > 0 ? String(DATA.salario).replace('.', ',') : '';
-    document.getElementById('cfgDivisorHoras').value = DATA.divisorHoras || 220;
+    renderJornadasConfig();
+    renderListaEscalasAnteriores();
     atualizarValorHoraConfig();
     document.getElementById('cfgDriveClientId').value = DATA.drive.clientId || '';
     const autoChk = document.getElementById('cfgDriveAutoSync');
@@ -2059,7 +2120,10 @@ if (typeof module !== 'undefined') {
     if (!ids.length) { ul.innerHTML = '<li style="color:var(--muted); font-weight:500;">Nenhuma escala cadastrada.</li>'; return; }
     ul.innerHTML = ids.map(id => {
       const emUso = (id === DATA.escalaAId || id === DATA.escalaBId) ? ' <span style="color:var(--cyan-dark); font-weight:700;">(em uso)</span>' : '';
-      return `<li>${escapeHtml(DATA.escalas[id].nome)}${emUso}
+      const semMin = semanalMinEscala(DATA.escalas[id]);
+      const jornMin = jornadaEm(DATA.jornadas, todayStr()).horas * 60;
+      const totalTxt = ` <span style="color:${semMin === jornMin ? 'var(--ok)' : 'var(--warn)'}; font-weight:700;">${minToHHMM(semMin)}/sem ${semMin === jornMin ? '✔' : '⚠️ jornada atual é ' + (jornMin / 60) + 'h'}</span>`;
+      return `<li>${escapeHtml(DATA.escalas[id].nome)}${emUso}${totalTxt}
         <span>
           <button class="miniBtn" data-act="editar" data-id="${id}">Editar</button>
           <button class="miniBtn danger" data-act="excluir" data-id="${id}">Excluir</button>
@@ -2235,15 +2299,70 @@ if (typeof module !== 'undefined') {
     renderDashboard();
     alert('Data de início de cobrança de ponto atualizada. Dias antes dessa data não serão contados como esquecimento.');
   }
+  // ---------- jornada semanal (vigências) e versões congeladas das escalas ----------
+  function renderJornadasConfig() {
+    const box = document.getElementById('listaJornadas');
+    if (!box) return;
+    const l = DATA.jornadas.slice().sort((a, b) => a.desde.localeCompare(b.desde));
+    box.innerHTML = l.map((j, i) => `
+      <div class="punchRow" data-jrow="1">
+        <div class="field"><label>A partir de</label><input type="date" class="jDesde" value="${j.desde}"></div>
+        <div class="field"><label>Horas por semana</label><input type="number" class="jHoras" min="1" max="60" step="0.5" value="${j.horas}"></div>
+        <span class="fotoInd">divisor ${divisorDaJornada(j.horas)}h/mês</span>
+        ${l.length > 1 ? `<button class="miniBtn danger" data-del-jornada="${i}">Remover</button>` : ''}
+      </div>`).join('');
+    box.querySelectorAll('[data-del-jornada]').forEach(b => b.addEventListener('click', () => {
+      const ordenada = DATA.jornadas.slice().sort((a, b2) => a.desde.localeCompare(b2.desde));
+      ordenada.splice(Number(b.dataset.delJornada), 1);
+      DATA.jornadas = ordenada; saveData(); renderConfig(); renderDashboard();
+    }));
+  }
+  function adicionarJornada() {
+    const ult = DATA.jornadas.slice().sort((a, b) => a.desde.localeCompare(b.desde)).pop();
+    DATA.jornadas.push({ desde: todayStr(), horas: ult ? ult.horas : 44 });
+    renderJornadasConfig();
+  }
+  function salvarJornadas() {
+    const novas = [];
+    document.querySelectorAll('#listaJornadas [data-jrow]').forEach(row => {
+      const desde = row.querySelector('.jDesde').value;
+      const horas = parseFloat(row.querySelector('.jHoras').value);
+      if (desde && horas > 0) novas.push({ desde, horas });
+    });
+    if (!novas.length) { alert('Informe pelo menos uma jornada com data e horas.'); return; }
+    DATA.jornadas = novas.sort((a, b) => a.desde.localeCompare(b.desde));
+    saveData(); renderConfig(); renderDashboard();
+    alert('Jornada salva.');
+  }
+  function renderListaEscalasAnteriores() {
+    const ul = document.getElementById('lista_escalasAnteriores');
+    if (!ul) return;
+    const l = DATA.escalasAnteriores.slice().sort((a, b) => a.ate.localeCompare(b.ate));
+    if (!l.length) { ul.innerHTML = '<li style="color:var(--muted); font-weight:500;">Nenhuma versão congelada — as escalas atuais valem para todas as datas.</li>'; return; }
+    ul.innerHTML = l.map((v, i) => `<li>Versão antiga válida até ${fmtBR(v.ate)} <button class="miniBtn danger" data-del-versao="${v.ate}">Remover</button></li>`).join('');
+    ul.querySelectorAll('[data-del-versao]').forEach(b => b.addEventListener('click', () => {
+      if (!confirm('Remover esta versão? Os dias dela passarão a ser calculados com as escalas atuais.')) return;
+      DATA.escalasAnteriores = DATA.escalasAnteriores.filter(v => v.ate !== b.dataset.delVersao);
+      saveData(); renderConfig(); renderAll();
+    }));
+  }
+  function congelarEscalasAtuais() {
+    const ate = document.getElementById('cfgCongelarAte').value;
+    if (!ate) { alert('Informe até que data as escalas atuais valem (o último dia com os horários antigos).'); return; }
+    if (!confirm(`Congelar as escalas atuais como válidas até ${fmtBR(ate)}? Depois disso, edite as escalas normalmente para o novo horário — os dias até ${fmtBR(ate)} continuam calculados com os horários de agora.`)) return;
+    DATA.escalasAnteriores = DATA.escalasAnteriores.filter(v => v.ate !== ate);
+    DATA.escalasAnteriores.push({ ate, escalas: JSON.parse(JSON.stringify(DATA.escalas)) });
+    saveData(); renderConfig(); renderAll();
+    alert('Escalas congeladas. Agora você pode editar as escalas para o novo horário.');
+  }
+
   function salvarSalario() {
     const bruto = document.getElementById('cfgSalario').value.trim().replace(/[R$\s]/g, '');
     // aceita "2.500,00", "2500,00" ou "2500.00"
     const norm = (bruto.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(bruto)) ? bruto.replace(/\./g, '').replace(',', '.') : bruto;
     const valor = parseFloat(norm);
-    const divisor = parseFloat(document.getElementById('cfgDivisorHoras').value);
     if (isNaN(valor) || valor < 0) { alert('Informe um salário válido (ex: 2500,00).'); return; }
     DATA.salario = valor;
-    DATA.divisorHoras = (divisor > 0) ? divisor : 220;
     saveData();
     renderConfig();
     renderDashboard();
@@ -2253,8 +2372,9 @@ if (typeof module !== 'undefined') {
     const el = document.getElementById('cfgValorHora');
     if (!el) return;
     if (!(Number(DATA.salario) > 0)) { el.textContent = 'Informe o salário para calcular.'; return; }
-    const f = calcularFinanceiro({ salario: DATA.salario, divisorHoras: DATA.divisorHoras });
-    el.textContent = `Hora normal ${fmtBRL(f.valorHora)} · extra 50% ${fmtBRL(f.valorHora50)} · 100% ${fmtBRL(f.valorHora100)}`;
+    const jorn = jornadaEm(DATA.jornadas, todayStr());
+    const f = calcularFinanceiro({ salario: DATA.salario, divisorHoras: divisorDaJornada(jorn.horas) });
+    el.textContent = `Jornada ${jorn.horas}h/sem (divisor ${f.divisor}h) · Hora normal ${fmtBRL(f.valorHora)} · extra 50% ${fmtBRL(f.valorHora50)} · 100% ${fmtBRL(f.valorHora100)}`;
   }
 
   function limparHistoricoCompleto() {
@@ -2472,6 +2592,7 @@ if (typeof module !== 'undefined') {
       const clientIdAtual = DATA.drive.clientId;
       DATA = Object.assign({}, DEFAULT_DATA, json);
       DATA.drive = Object.assign({}, DEFAULT_DATA.drive, json.drive || {}, { clientId: clientIdAtual, connected: true });
+      garantirCamposNovos();
       saveData();
       renderAll();
       atualizarStatusDrive();
@@ -2530,6 +2651,9 @@ if (typeof module !== 'undefined') {
     const btnNotif = document.getElementById('btnAtivarNotificacoes');
     if (btnNotif) btnNotif.addEventListener('click', pedirPermissaoNotificacao);
     document.getElementById('btnSalvarSalario').addEventListener('click', salvarSalario);
+    document.getElementById('btnAddJornada').addEventListener('click', adicionarJornada);
+    document.getElementById('btnSalvarJornadas').addEventListener('click', salvarJornadas);
+    document.getElementById('btnCongelarEscalas').addEventListener('click', congelarEscalasAtuais);
     document.getElementById('btnLimparTudo').addEventListener('click', limparHistoricoCompleto);
     document.getElementById('btnSalvarNavegador').addEventListener('click', salvarNoNavegador);
     document.getElementById('btnSalvarCopiaHtml').addEventListener('click', salvarCopiaHtml);
