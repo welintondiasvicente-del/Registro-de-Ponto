@@ -305,6 +305,7 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
           <div class="kpiCard"><div class="kpiValue" id="kpiTrabalhado">--:--</div><div class="kpiLabel">Horas trabalhadas</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiExtra">--:--</div><div class="kpiLabel">Horas extras (50%)</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiDescontos">--:--</div><div class="kpiLabel">Descontos (atrasos)</div></div>
+          <div class="kpiCard"><div class="kpiValue" id="kpiHoras50">--:--</div><div class="kpiLabel">Horas 50% (folga trabalhada)</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiHoras100">--:--</div><div class="kpiLabel">Horas 100% (pagas em dobro)</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiPendencias">0</div><div class="kpiLabel">Pendências de registro</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiAdvertenciasAssinadas">0</div><div class="kpiLabel">Advertências assinadas</div></div>
@@ -354,6 +355,7 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
             <label for="regTipoDia">Tipo de dia</label>
             <select id="regTipoDia">
               <option value="normal">Normal (dia de trabalho)</option>
+              <option value="horas_50">Horas 50% (dia de folga trabalhado, pago 50%)</option>
               <option value="horas_100">Horas 100% (dia de trabalho extra, pago 100%)</option>
               <option value="folga_compensada">Folga / falta (desconta do salário)</option>
               <option value="feriado">Feriado</option>
@@ -432,6 +434,7 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
               <select id="histFiltroTipo">
                 <option value="Todos">Todos</option>
                 <option value="normal">Normal</option>
+                <option value="horas_50">Horas 50%</option>
                 <option value="horas_100">Horas 100%</option>
                 <option value="folga_compensada">Folga / falta (descontada)</option>
                 <option value="feriado">Feriado</option>
@@ -859,6 +862,7 @@ function computeDayTotals(record, schedule) {
     saldoMin: 0,          // saldo do dia (extra − atraso), só informativo
     extraMin: 0,           // hora extra paga a 50%
     descontoMin: 0,        // minutos descontados do salário (atraso/saída antecipada/falta)
+    horas50Min: 0,         // horas de dia de folga trabalhado (pagas a 50%, nunca geram desconto)
     horas100Min: 0,        // horas de dia pago 100% (pagas em dobro, nunca geram desconto)
     excedeuLimiteDiario: false,   // passou de 10:00 trabalhadas
     excedeuLimiteExtra: false,    // passou do limite de extra permitido NAQUELE DIA
@@ -866,7 +870,7 @@ function computeDayTotals(record, schedule) {
     pendencias: []
   };
 
-  if (tipo === 'horas_100') {
+  if (tipo === 'horas_100' || tipo === 'horas_50') {
     // Dia de trabalho pago 100% (ex: feriado trabalhado, folga trabalhada a pedido da empresa).
     // Todas as horas viram um bucket totalmente separado: pagas a 100% e nunca geram desconto.
     const eEntrada = timeToMin(record.entrada);
@@ -880,7 +884,8 @@ function computeDayTotals(record, schedule) {
       let trabalhado = (eSaida - eEntrada) - intervaloReal;
       if (trabalhado > CFG.limiteDiarioMin) { result.excedeuLimiteDiario = true; trabalhado = CFG.limiteDiarioMin; }
       result.trabalhadoMin = trabalhado;
-      result.horas100Min = Math.max(0, trabalhado);
+      if (tipo === 'horas_50') result.horas50Min = Math.max(0, trabalhado);
+      else result.horas100Min = Math.max(0, trabalhado);
       result.saldoMin = 0;
       result.extraMin = 0;
       result.completo = true;
@@ -1040,13 +1045,14 @@ function calcularFinanceiro(p) {
   const valorHora = salario / divisor;
   const horas = m => (m || 0) / 60;
   const extra50 = horas(p.extra50Min) * valorHora * 1.5;
+  const horas50 = horas(p.horas50Min) * valorHora * 1.5;
   const extra100 = horas(p.horas100Min) * valorHora * 2;
   const desconto = horas(p.descontoMin) * valorHora;
   return {
     salario, divisor, valorHora,
     valorHora50: valorHora * 1.5, valorHora100: valorHora * 2,
-    extra50, extra100, desconto,
-    total: salario + extra50 + extra100 - desconto
+    extra50, horas50, extra100, desconto,
+    total: salario + extra50 + horas50 + extra100 - desconto
   };
 }
 
@@ -1398,7 +1404,7 @@ if (typeof module !== 'undefined') {
     const hoje = todayStr();
     const reg = getRegistro(hoje);
     const sch = scheduleFor(hoje);
-    if ((reg.tipoDia || 'normal') !== 'normal' && (reg.tipoDia || 'normal') !== 'horas_100') return;
+    if ((reg.tipoDia || 'normal') !== 'normal' && (reg.tipoDia || 'normal') !== 'horas_100' && (reg.tipoDia || 'normal') !== 'horas_50') return;
 
     const agora = new Date();
     const minAgora = agora.getHours() * 60 + agora.getMinutes();
@@ -1494,7 +1500,7 @@ if (typeof module !== 'undefined') {
 
   function toggleTipoDiaCampos() {
     const tipo = document.getElementById('regTipoDia').value;
-    const precisaPunch = (tipo === 'normal' || tipo === 'horas_100');
+    const precisaPunch = (tipo === 'normal' || tipo === 'horas_100' || tipo === 'horas_50');
     document.getElementById('blocoPunchNormal').classList.toggle('hidden', !precisaPunch);
     document.getElementById('blocoTipoDetalhe').classList.toggle('hidden', precisaPunch);
     document.getElementById('blocoOutroDebita').classList.toggle('hidden', tipo !== 'outro');
@@ -1578,6 +1584,16 @@ if (typeof module !== 'undefined') {
     });
   }
 
+  // Intervalo efetivamente feito (volta − saída), com a conferência da janela de 01:00 a 01:59.
+  function linhaIntervaloFeito(reg) {
+    if (!reg.saidaIntervalo || !reg.voltaIntervalo) return '';
+    const dur = timeToMin(reg.voltaIntervalo) - timeToMin(reg.saidaIntervalo);
+    if (isNaN(dur) || dur < 0) return '<div class="statusLinha alerta">⚠️ Volta do intervalo anterior à saída — confira os horários.</div>';
+    if (dur < 60) return `<div class="statusLinha alerta">⏱️ Intervalo feito: <b>${minToHHMM(dur)}</b> — abaixo do mínimo de 01:00.</div>`;
+    if (dur > 119) return `<div class="statusLinha alerta">⏱️ Intervalo feito: <b>${minToHHMM(dur)}</b> — acima do máximo de 01:59.</div>`;
+    return `<div class="statusLinha ok">⏱️ Intervalo feito: <b>${minToHHMM(dur)}</b> — dentro da janela de 01:00 a 01:59.</div>`;
+  }
+
   function renderStatusHoje() {
     const box = document.getElementById('statusHojeBox');
     if (!box) return;
@@ -1585,10 +1601,14 @@ if (typeof module !== 'undefined') {
     let html = '';
     if (!sch.isWorkDay && (reg.tipoDia || 'normal') === 'normal') {
       html = `<div class="statusLinha folga">📅 ${sch.motivo || 'Dia de folga'} — nenhum registro obrigatório.</div>`;
-    } else if ((reg.tipoDia || 'normal') === 'horas_100') {
+    } else if ((reg.tipoDia || 'normal') === 'horas_100' || (reg.tipoDia || 'normal') === 'horas_50') {
+      const eh50 = (reg.tipoDia === 'horas_50');
+      const rotulo = eh50 ? 'Horas 50%' : 'Horas 100%';
+      const pagoTxt = eh50 ? 'pagas a 50% (folga trabalhada)' : 'pagas a 100%';
       const isHoje = currentDate === todayStr();
       if (reg.entrada && !reg.saida) {
-        html += `<div class="statusLinha destaque">💯 Dia de Horas 100% em andamento — essas horas são pagas a 100% e nunca geram desconto.</div>`;
+        html += `<div class="statusLinha destaque">${eh50 ? '🛠️' : '💯'} Dia de ${rotulo} em andamento — essas horas são ${pagoTxt} e nunca geram desconto.</div>`;
+        html += linhaIntervaloFeito(reg);
         if (reg.saidaIntervalo && !reg.voltaIntervalo && isHoje) {
           const agora = new Date();
           const minAgora = agora.getHours() * 60 + agora.getMinutes();
@@ -1598,10 +1618,11 @@ if (typeof module !== 'undefined') {
           else html += `<div class="statusLinha ok">✅ Intervalo dentro da janela permitida (01:00–01:59).</div>`;
         }
       } else if (reg.saida) {
-        html += `<div class="statusLinha ok">✅ Dia encerrado. Horas 100% trabalhadas: <b>${minToHHMM(tot.horas100Min)}</b> — pagas a 100%, sem desconto.</div>`;
+        html += `<div class="statusLinha ok">✅ Dia encerrado. ${rotulo} trabalhadas: <b>${minToHHMM(eh50 ? tot.horas50Min : tot.horas100Min)}</b> — ${pagoTxt}, sem desconto.</div>`;
+        html += linhaIntervaloFeito(reg);
         if (tot.excedeuLimiteDiario) html += `<div class="statusLinha alerta">⚠️ Limite diário de 10:00 trabalhadas foi excedido — horas além do limite não são contabilizadas.</div>`;
       } else {
-        html += `<div class="statusLinha info">Dia marcado como Horas 100% — aguardando registro de entrada.</div>`;
+        html += `<div class="statusLinha info">Dia marcado como ${rotulo} — aguardando registro de entrada.</div>`;
       }
     } else if ((reg.tipoDia || 'normal') !== 'normal') {
       const nomes = { folga_compensada: 'Folga/falta (descontada)', feriado: 'Feriado', ferias: 'Férias', outro: 'Outro: ' + (reg.tipoDiaDetalhe || '') };
@@ -1615,6 +1636,7 @@ if (typeof module !== 'undefined') {
         html += `<div class="statusLinha destaque">🕐 Previsão de saída: <b>${minToClock(proj)}</b>`;
         if (max && Math.round(max) !== Math.round(proj)) html += ` &nbsp;•&nbsp; Máximo permitido hoje (usando toda a extra do dia): <b>${minToClock(max)}</b>`;
         html += `</div>`;
+        html += linhaIntervaloFeito(reg);
 
         if (reg.saidaIntervalo && !reg.voltaIntervalo && isHoje) {
           const agora = new Date();
@@ -1640,6 +1662,7 @@ if (typeof module !== 'undefined') {
         }
       } else if (reg.saida) {
         html += `<div class="statusLinha ${tot.saldoMin < 0 ? 'alerta' : 'ok'}">✅ Dia encerrado. Trabalhado: <b>${minToHHMM(tot.trabalhadoMin)}</b> • Extra 50%: <b>${minToHHMM(tot.extraMin)}</b> • Desconto: <b>${minToHHMM(tot.descontoMin)}</b></div>`;
+        html += linhaIntervaloFeito(reg);
         if (tot.excedeuLimiteDiario) html += `<div class="statusLinha alerta">⚠️ Limite diário de 10:00 trabalhadas foi excedido — horas além do limite não são contabilizadas.</div>`;
         if (tot.excedeuLimiteExtra) html += `<div class="statusLinha alerta">⚠️ Você passou do limite de extra permitido para este dia (${minToHHMM(sch.extraDiarioLimiteMin)}). Só esse limite é pago como hora extra.</div>`;
       } else {
@@ -1660,7 +1683,7 @@ if (typeof module !== 'undefined') {
     document.getElementById('dashPeriodoLabel').textContent = periodo.label;
     const datas = listaDatasNoPeriodo(periodo);
 
-    let totalTrabalhado = 0, totalExtra = 0, totalDesconto = 0, totalHoras100 = 0, diasCompletos = 0, diasComFoto = 0, diasUteis = 0;
+    let totalTrabalhado = 0, totalExtra = 0, totalDesconto = 0, totalHoras50 = 0, totalHoras100 = 0, diasCompletos = 0, diasComFoto = 0, diasUteis = 0;
     const diarios = [];
     datas.forEach(d => {
       const sch = scheduleFor(d);
@@ -1668,9 +1691,10 @@ if (typeof module !== 'undefined') {
       if (sch.isWorkDay) diasUteis++;
       if (!reg) { diarios.push({ data: d, sch, trabalhado: 0, previsto: sch.isWorkDay ? sch.expectedNetMin : 0, extra: 0, desconto: 0 }); return; }
       const tot = computeDayTotals(reg, sch);
-      const ehHoras100 = (reg.tipoDia || 'normal') === 'horas_100';
-      if (ehHoras100) {
+      const ehEspecial = ['horas_100', 'horas_50'].includes(reg.tipoDia || 'normal');
+      if (ehEspecial) {
         totalHoras100 += tot.horas100Min || 0;
+        totalHoras50 += tot.horas50Min || 0;
       } else {
         totalTrabalhado += tot.trabalhadoMin || 0;
         totalExtra += tot.extraMin || 0;
@@ -1678,7 +1702,7 @@ if (typeof module !== 'undefined') {
       totalDesconto += tot.descontoMin || 0;
       if (tot.completo && (reg.tipoDia || 'normal') === 'normal' && reg.entrada && reg.saida) diasCompletos++;
       if (reg.fotos && Object.keys(reg.fotos).length) diasComFoto++;
-      diarios.push({ data: d, sch, trabalhado: ehHoras100 ? 0 : (tot.trabalhadoMin || 0), previsto: sch.isWorkDay ? sch.expectedNetMin : 0, extra: ehHoras100 ? 0 : (tot.extraMin || 0), desconto: tot.descontoMin || 0 });
+      diarios.push({ data: d, sch, trabalhado: ehEspecial ? 0 : (tot.trabalhadoMin || 0), previsto: sch.isWorkDay ? sch.expectedNetMin : 0, extra: ehEspecial ? 0 : (tot.extraMin || 0), desconto: tot.descontoMin || 0 });
     });
 
     const pendencias = pendenciasNoPeriodo(periodo);
@@ -1687,19 +1711,20 @@ if (typeof module !== 'undefined') {
     setText('kpiTrabalhado', minToHHMM(totalTrabalhado));
     setText('kpiExtra', minToHHMM(totalExtra));
     setText('kpiDescontos', minToHHMM(totalDesconto));
+    setText('kpiHoras50', minToHHMM(totalHoras50));
     setText('kpiHoras100', minToHHMM(totalHoras100));
     setText('kpiPendencias', String(pendencias.length));
     setText('kpiAdvertenciasAssinadas', String(advertenciasAssinadas.length));
     setText('kpiDiasCompletos', `${diasCompletos}/${diasUteis}`);
     setText('kpiFotos', String(diasComFoto));
 
-    renderFinanceiro(totalExtra, totalHoras100, totalDesconto, periodo);
+    renderFinanceiro(totalExtra, totalHoras50, totalHoras100, totalDesconto, periodo);
     renderAlertasDashboard(pendencias, advertenciasAssinadas);
     renderChartExtraDiario(diarios);
     renderChartExtraMensal();
     renderChartDescontos(diarios);
   }
-  function renderFinanceiro(extra50Min, horas100Min, descontoMin, periodo) {
+  function renderFinanceiro(extra50Min, horas50Min, horas100Min, descontoMin, periodo) {
     const box = document.getElementById('finBox');
     if (!box) return;
     if (!(Number(DATA.salario) > 0)) {
@@ -1707,13 +1732,14 @@ if (typeof module !== 'undefined') {
       return;
     }
     const jorn = jornadaEm(DATA.jornadas, periodo.inicio);
-    const f = calcularFinanceiro({ salario: DATA.salario, divisorHoras: divisorDaJornada(jorn.horas), extra50Min, horas100Min, descontoMin });
+    const f = calcularFinanceiro({ salario: DATA.salario, divisorHoras: divisorDaJornada(jorn.horas), extra50Min, horas50Min, horas100Min, descontoMin });
     const linha = (rotulo, valor, cor, forte) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); ${forte ? 'font-weight:800; font-size:15px;' : 'font-weight:600;'} ${cor ? 'color:' + cor + ';' : ''}"><span>${rotulo}</span><span>${valor}</span></div>`;
     box.innerHTML =
       linha(`Jornada vigente: ${jorn.horas}h/semana (divisor ${f.divisor}h)`, '') +
       linha('Valor da hora (normal / 50% / 100%)', `${fmtBRL(f.valorHora)} / ${fmtBRL(f.valorHora50)} / ${fmtBRL(f.valorHora100)}`) +
       linha('Salário base', fmtBRL(f.salario)) +
       linha(`+ Horas extras 50% (${minToHHMM(extra50Min)})`, fmtBRL(f.extra50), 'var(--ok)') +
+      linha(`+ Horas 50% de folga trabalhada (${minToHHMM(horas50Min)})`, fmtBRL(f.horas50), 'var(--ok)') +
       linha(`+ Horas 100% (${minToHHMM(horas100Min)})`, fmtBRL(f.extra100), 'var(--ok)') +
       linha(`− Descontos de atraso/falta (${minToHHMM(descontoMin)})`, fmtBRL(f.desconto), 'var(--danger)') +
       linha('= Estimativa bruta a receber no período', fmtBRL(f.total), 'var(--navy)', true) +
@@ -1878,7 +1904,7 @@ if (typeof module !== 'undefined') {
 
       const tot = reg ? computeDayTotals(reg, sch) : { trabalhadoMin: null, saldoMin: 0, extraMin: 0 };
       const temFoto = reg && reg.fotos && Object.keys(reg.fotos).length > 0;
-      const tipoLabel = { normal: 'Normal', horas_100: 'Horas 100%', folga_compensada: 'Folga/falta (descontada)', feriado: 'Feriado', ferias: 'Férias', outro: 'Outro' + (reg && reg.tipoDiaDetalhe ? ': ' + reg.tipoDiaDetalhe : ''), folga_natural: sch.motivo || 'Folga' }[tipo] || tipo;
+      const tipoLabel = { normal: 'Normal', horas_100: 'Horas 100%', horas_50: 'Horas 50%', folga_compensada: 'Folga/falta (descontada)', feriado: 'Feriado', ferias: 'Férias', outro: 'Outro' + (reg && reg.tipoDiaDetalhe ? ': ' + reg.tipoDiaDetalhe : ''), folga_natural: sch.motivo || 'Folga' }[tipo] || tipo;
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
@@ -2607,14 +2633,14 @@ if (typeof module !== 'undefined') {
     const linhas = datas.map(d => {
       const reg = DATA.registros[d];
       const sch = scheduleFor(d);
-      const tot = reg ? computeDayTotals(reg, sch) : { trabalhadoMin: null, saldoMin: 0, extraMin: 0, horas100Min: 0, descontoMin: 0 };
+      const tot = reg ? computeDayTotals(reg, sch) : { trabalhadoMin: null, saldoMin: 0, extraMin: 0, horas50Min: 0, horas100Min: 0, descontoMin: 0 };
       return {
         Data: fmtBR(d), DiaSemana: dowLabel(d), Empresa: reg ? reg.empresa : '', Setor: reg ? reg.setor : '',
         Tipo: reg ? reg.tipoDia : (sch.isWorkDay ? 'normal' : 'folga'),
         Entrada: reg ? reg.entrada || '' : '', SaidaIntervalo: reg ? reg.saidaIntervalo || '' : '',
         VoltaIntervalo: reg ? reg.voltaIntervalo || '' : '', Saida: reg ? reg.saida || '' : '',
         Trabalhado: tot.trabalhadoMin != null ? minToHHMM(tot.trabalhadoMin) : '',
-        Saldo: minToHHMM(tot.saldoMin, true), Extra50: minToHHMM(tot.extraMin), Horas100: minToHHMM(tot.horas100Min), Desconto: minToHHMM(tot.descontoMin)
+        Saldo: minToHHMM(tot.saldoMin, true), Extra50: minToHHMM(tot.extraMin), Horas50: minToHHMM(tot.horas50Min), Horas100: minToHHMM(tot.horas100Min), Desconto: minToHHMM(tot.descontoMin)
       };
     });
     const ws = XLSX.utils.json_to_sheet(linhas);
