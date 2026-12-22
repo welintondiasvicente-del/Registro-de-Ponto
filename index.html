@@ -305,7 +305,6 @@ th{background:var(--bg); font-weight:800; color:var(--navy); text-transform:uppe
           <div class="kpiCard"><div class="kpiValue" id="kpiTrabalhado">--:--</div><div class="kpiLabel">Horas trabalhadas</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiExtra">--:--</div><div class="kpiLabel">Horas extras (50%)</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiDescontos">--:--</div><div class="kpiLabel">Descontos (atrasos)</div></div>
-          <div class="kpiCard"><div class="kpiValue" id="kpiHoras50">--:--</div><div class="kpiLabel">Horas 50% (folga trabalhada)</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiHoras100">--:--</div><div class="kpiLabel">Horas 100% (pagas em dobro)</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiPendencias">0</div><div class="kpiLabel">Pendências de registro</div></div>
           <div class="kpiCard"><div class="kpiValue" id="kpiAdvertenciasAssinadas">0</div><div class="kpiLabel">Advertências assinadas</div></div>
@@ -1683,7 +1682,7 @@ if (typeof module !== 'undefined') {
     document.getElementById('dashPeriodoLabel').textContent = periodo.label;
     const datas = listaDatasNoPeriodo(periodo);
 
-    let totalTrabalhado = 0, totalExtra = 0, totalDesconto = 0, totalHoras50 = 0, totalHoras100 = 0, diasCompletos = 0, diasComFoto = 0, diasUteis = 0;
+    let totalTrabalhado = 0, totalExtra = 0, totalDesconto = 0, totalHoras100 = 0, diasCompletos = 0, diasComFoto = 0, diasUteis = 0;
     const diarios = [];
     datas.forEach(d => {
       const sch = scheduleFor(d);
@@ -1694,7 +1693,7 @@ if (typeof module !== 'undefined') {
       const ehEspecial = ['horas_100', 'horas_50'].includes(reg.tipoDia || 'normal');
       if (ehEspecial) {
         totalHoras100 += tot.horas100Min || 0;
-        totalHoras50 += tot.horas50Min || 0;
+        totalExtra += tot.horas50Min || 0; // folga trabalhada é paga a 50%, igual à hora extra
       } else {
         totalTrabalhado += tot.trabalhadoMin || 0;
         totalExtra += tot.extraMin || 0;
@@ -1702,7 +1701,7 @@ if (typeof module !== 'undefined') {
       totalDesconto += tot.descontoMin || 0;
       if (tot.completo && (reg.tipoDia || 'normal') === 'normal' && reg.entrada && reg.saida) diasCompletos++;
       if (reg.fotos && Object.keys(reg.fotos).length) diasComFoto++;
-      diarios.push({ data: d, sch, trabalhado: ehEspecial ? 0 : (tot.trabalhadoMin || 0), previsto: sch.isWorkDay ? sch.expectedNetMin : 0, extra: ehEspecial ? 0 : (tot.extraMin || 0), desconto: tot.descontoMin || 0 });
+      diarios.push({ data: d, sch, trabalhado: ehEspecial ? 0 : (tot.trabalhadoMin || 0), previsto: sch.isWorkDay ? sch.expectedNetMin : 0, extra: ehEspecial ? (tot.horas50Min || 0) : (tot.extraMin || 0), desconto: tot.descontoMin || 0 });
     });
 
     const pendencias = pendenciasNoPeriodo(periodo);
@@ -1711,20 +1710,19 @@ if (typeof module !== 'undefined') {
     setText('kpiTrabalhado', minToHHMM(totalTrabalhado));
     setText('kpiExtra', minToHHMM(totalExtra));
     setText('kpiDescontos', minToHHMM(totalDesconto));
-    setText('kpiHoras50', minToHHMM(totalHoras50));
     setText('kpiHoras100', minToHHMM(totalHoras100));
     setText('kpiPendencias', String(pendencias.length));
     setText('kpiAdvertenciasAssinadas', String(advertenciasAssinadas.length));
     setText('kpiDiasCompletos', `${diasCompletos}/${diasUteis}`);
     setText('kpiFotos', String(diasComFoto));
 
-    renderFinanceiro(totalExtra, totalHoras50, totalHoras100, totalDesconto, periodo);
+    renderFinanceiro(totalExtra, totalHoras100, totalDesconto, periodo);
     renderAlertasDashboard(pendencias, advertenciasAssinadas);
     renderChartExtraDiario(diarios);
     renderChartExtraMensal();
     renderChartDescontos(diarios);
   }
-  function renderFinanceiro(extra50Min, horas50Min, horas100Min, descontoMin, periodo) {
+  function renderFinanceiro(extra50Min, horas100Min, descontoMin, periodo) {
     const box = document.getElementById('finBox');
     if (!box) return;
     if (!(Number(DATA.salario) > 0)) {
@@ -1732,14 +1730,13 @@ if (typeof module !== 'undefined') {
       return;
     }
     const jorn = jornadaEm(DATA.jornadas, periodo.inicio);
-    const f = calcularFinanceiro({ salario: DATA.salario, divisorHoras: divisorDaJornada(jorn.horas), extra50Min, horas50Min, horas100Min, descontoMin });
+    const f = calcularFinanceiro({ salario: DATA.salario, divisorHoras: divisorDaJornada(jorn.horas), extra50Min, horas100Min, descontoMin });
     const linha = (rotulo, valor, cor, forte) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); ${forte ? 'font-weight:800; font-size:15px;' : 'font-weight:600;'} ${cor ? 'color:' + cor + ';' : ''}"><span>${rotulo}</span><span>${valor}</span></div>`;
     box.innerHTML =
       linha(`Jornada vigente: ${jorn.horas}h/semana (divisor ${f.divisor}h)`, '') +
       linha('Valor da hora (normal / 50% / 100%)', `${fmtBRL(f.valorHora)} / ${fmtBRL(f.valorHora50)} / ${fmtBRL(f.valorHora100)}`) +
       linha('Salário base', fmtBRL(f.salario)) +
       linha(`+ Horas extras 50% (${minToHHMM(extra50Min)})`, fmtBRL(f.extra50), 'var(--ok)') +
-      linha(`+ Horas 50% de folga trabalhada (${minToHHMM(horas50Min)})`, fmtBRL(f.horas50), 'var(--ok)') +
       linha(`+ Horas 100% (${minToHHMM(horas100Min)})`, fmtBRL(f.extra100), 'var(--ok)') +
       linha(`− Descontos de atraso/falta (${minToHHMM(descontoMin)})`, fmtBRL(f.desconto), 'var(--danger)') +
       linha('= Estimativa bruta a receber no período', fmtBRL(f.total), 'var(--navy)', true) +
@@ -1813,7 +1810,7 @@ if (typeof module !== 'undefined') {
       const sch = scheduleFor(d);
       const tot = computeDayTotals(DATA.registros[d], sch);
       const chaveMes = d.slice(0, 7); // YYYY-MM
-      meses[chaveMes] = (meses[chaveMes] || 0) + (tot.extraMin || 0);
+      meses[chaveMes] = (meses[chaveMes] || 0) + (tot.extraMin || 0) + (tot.horas50Min || 0); // extras + folga trabalhada (ambas a 50%)
     });
     const chaves = Object.keys(meses).sort();
     const nomesMes = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -2640,7 +2637,7 @@ if (typeof module !== 'undefined') {
         Entrada: reg ? reg.entrada || '' : '', SaidaIntervalo: reg ? reg.saidaIntervalo || '' : '',
         VoltaIntervalo: reg ? reg.voltaIntervalo || '' : '', Saida: reg ? reg.saida || '' : '',
         Trabalhado: tot.trabalhadoMin != null ? minToHHMM(tot.trabalhadoMin) : '',
-        Saldo: minToHHMM(tot.saldoMin, true), Extra50: minToHHMM(tot.extraMin), Horas50: minToHHMM(tot.horas50Min), Horas100: minToHHMM(tot.horas100Min), Desconto: minToHHMM(tot.descontoMin)
+        Saldo: minToHHMM(tot.saldoMin, true), Extra50: minToHHMM((tot.extraMin || 0) + (tot.horas50Min || 0)), Horas100: minToHHMM(tot.horas100Min), Desconto: minToHHMM(tot.descontoMin)
       };
     });
     const ws = XLSX.utils.json_to_sheet(linhas);
